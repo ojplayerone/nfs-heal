@@ -1,0 +1,103 @@
+#!/bin/bash
+# nfs-heal: remount an NFS mount whose file handle went stale (for example after the NAS was
+# updated or rebooted), then restart whatever depends on it. Runs from a systemd timer.
+#
+# Only a "Stale file handle" error is ever acted on. A slow or hung mount (NAS busy, rebooting,
+# network down) is logged and left alone, so a running backup is never interrupted.
+#
+# Usage:
+#   nfs-heal <mountpoint> [unit | docker:<container> ...]   check one mount
+#   nfs-heal --config [file]                                 check every mount in the config
+#                                                            (default /etc/nfs-heal.conf)
+# Environment:
+#   NFS_HEAL_SERVER  NFS server to check before remounting (default: taken from the mount source)
+#   NFS_HEAL_PORT    NFS port (default 2049)
+#   NFS_HEAL_RECHECK seconds to wait before the second check (default 30)
+set -u
+VERSION="1.0.0"
+PORT="${NFS_HEAL_PORT:-2049}"
+RECHECK="${NFS_HEAL_RECHECK:-30}"
+
+log() { logger -t nfs-heal "$*" 2>/dev/null; echo "nfs-heal: $*"; }
+
+# probe <mountpoint>: 0 = healthy, 1 = stale handle (safe to remount), 2 = slow/hung or other error
+probe() {
+  local err
+  err=$(timeout -k 5 20 ls -A "$1" 2>&1 >/dev/null) && return 0
+  case "$err" in *"Stale file handle"*) return 1 ;; *) return 2 ;; esac
+}
+
+# server_of <mountpoint>: host part of "server:/export" from fstab or the live mount table
+server_of() {
+  local src
+  src=$(findmnt -n -o SOURCE "$1" 2>/dev/null || findmnt -s -n -o SOURCE "$1" 2>/dev/null)
+  src="${src%%:*}"
+  src="${src#[}"; echo "${src%]}"
+}
+
+remount() {
+  local mp="$1"
+  umount -f -l "$mp" 2>/dev/null
+  sleep 2
+  # fstab mounts come back with mount; Proxmox VE storages are re-activated by pvesm.
+  mount "$mp" 2>/dev/null || { command -v pvesm >/dev/null && pvesm status >/dev/null 2>&1; } || true
+}
+
+heal_one() {
+  local mp="$1"; shift
+  local rc server
+  if ! findmnt -n "$mp" >/dev/null 2>&1; then
+    log "$mp is not mounted; trying to mount it"
+    mount "$mp" 2>/dev/null || { command -v pvesm >/dev/null && pvesm status >/dev/null 2>&1; } || true
+  fi
+  probe "$mp"; rc=$?
+  [ "$rc" -eq 0 ] && return 0
+  sleep "$RECHECK"                  # never act on one answer: check twice
+  probe "$mp"; rc=$?
+  [ "$rc" -eq 0 ] && return 0
+  if [ "$rc" -eq 2 ]; then
+    log "$mp is slow or unreachable (not a stale handle); leaving it alone"
+    return 1
+  fi
+
+  server="${NFS_HEAL_SERVER:-$(server_of "$mp")}"
+  if [ -z "$server" ] || ! timeout 5 bash -c "</dev/tcp/$server/$PORT" 2>/dev/null; then
+    log "$mp has a stale handle but ${server:-the NFS server}:$PORT doesn't answer; leaving it alone (NAS down or rebooting)"
+    return 1
+  fi
+
+  log "$mp has a stale NFS handle; remounting"
+  remount "$mp"
+  for _ in 1 2 3 4 5 6; do probe "$mp" && break; sleep 5; done
+  if ! probe "$mp"; then
+    log "$mp still unhealthy after remount; needs a look"
+    return 1
+  fi
+  for unit in "$@"; do
+    case "$unit" in
+      docker:*) docker restart "${unit#docker:}" >/dev/null && log "restarted container ${unit#docker:}" ;;
+      *)        systemctl restart "$unit" && log "restarted $unit" ;;
+    esac
+  done
+  log "$mp healed"
+}
+
+case "${1:-}" in
+  ""|-h|--help)
+    sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -V|--version)
+    echo "nfs-heal $VERSION"; exit 0 ;;
+  --config)
+    conf="${2:-/etc/nfs-heal.conf}"
+    [ -r "$conf" ] || { log "config $conf not found"; exit 1; }
+    status=0
+    # each line: <mountpoint> [unit | docker:<container> ...]; '#' starts a comment
+    while read -r -a args; do
+      [ "${#args[@]}" -eq 0 ] && continue
+      case "${args[0]}" in \#*) continue ;; esac
+      heal_one "${args[@]}" || status=1
+    done < "$conf"
+    exit "$status" ;;
+  *)
+    heal_one "$@"; exit $? ;;
+esac

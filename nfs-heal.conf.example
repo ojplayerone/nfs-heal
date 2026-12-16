@@ -1,0 +1,13 @@
+# /etc/nfs-heal.conf: one NFS mount per line, then what to restart after it has been healed.
+#   <mountpoint> [systemd-unit ...] [docker:<container> ...]
+# Lines starting with # are ignored.
+
+# Proxmox Backup Server datastore on NFS: restart the proxy so it reopens the datastore
+#/mnt/nas-pbs proxmox-backup-proxy.service
+
+# Proxmox VE storage (pvesm re-activates /mnt/pve/<storage>)
+#/mnt/pve/nas-backups
+
+# Docker host: restart the containers that use the mount
+#/mnt/photos docker:immich_server docker:immich_machine_learning
+#/mnt/media docker:jellyfin

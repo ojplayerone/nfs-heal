@@ -1,0 +1,9 @@
+[Unit]
+Description=Remount NFS mounts with a stale file handle (nfs-heal)
+Documentation=https://github.com/ojplayerone/nfs-heal
+After=network-online.target remote-fs.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/nfs-heal --config /etc/nfs-heal.conf

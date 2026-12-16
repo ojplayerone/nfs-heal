@@ -1,0 +1,21 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: ShellCheck
+        run: shellcheck nfs-heal install.sh uninstall.sh
+      - name: Smoke test
+        run: |
+          ./nfs-heal --version
+          ./nfs-heal --help | grep -q "Stale file handle"
+          d=$(mktemp -d); ./nfs-heal "$d"   # a healthy (local) directory exits 0 silently
+          printf '# comment\n%s\n' "$d" > "$d.conf"; ./nfs-heal --config "$d.conf"
+          systemd-analyze verify systemd/nfs-heal.timer 2>&1 | grep -v "not executable" || true

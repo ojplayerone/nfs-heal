@@ -1,0 +1,10 @@
+[Unit]
+Description=Check NFS mounts for stale file handles every 5 minutes (nfs-heal)
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target
