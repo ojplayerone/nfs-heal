@@ -1,5 +1,9 @@
 # nfs-heal
 
+[![CI](https://github.com/ojplayerone/nfs-heal/actions/workflows/ci.yml/badge.svg)](https://github.com/ojplayerone/nfs-heal/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Bash](https://img.shields.io/badge/bash-systemd-4EAA25?logo=gnubash&logoColor=white)
+
 **Self-healing for NFS mounts that go stale.** When a NAS is updated or rebooted, every client can be left with `Stale file handle` on its NFS mounts. Nothing crashes. Backups and apps just quietly fail until someone remounts or reboots. `nfs-heal` notices that, remounts the share, and restarts whatever depends on it, usually within 5 minutes.
 
 Born in a home lab: after a NAS firmware update, every nightly Proxmox Backup Server job failed with `ESTALE` for two nights, and rebooting the Proxmox nodes didn't help (the backup VM was live-migrated, not restarted). Write-up: [My backups failed quietly. Now they heal](https://ondrejgomola.com/lab-notes/).
